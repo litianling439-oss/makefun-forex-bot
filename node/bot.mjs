@@ -8,8 +8,10 @@
 // below its open is covered back toward flat. Gross target ~6x equity split across
 // EUR/GBP/AUD shorts and USD-CAD/USD-CHF longs (all one USD-long theme, sized so a
 // 0.5% adverse day costs ~3% of equity, far from the 5% margin liquidation zone).
-// Hard brakes: flatten everything if equity drops 4% from the day anchor, take
-// profit and flatten at +3% day gain to lock the MPPM split.
+// Hard brakes (owner: high reward/risk, do not run at a small profit):
+// flatten at -3% vs the day anchor, lock the split only at +12% (4:1), with a
+// trailing lock — once the day peak reaches +8%, flatten if it falls back to
+// +4%. Small gains are left to grow.
 //
 // Strategy v2 (revision after checking the live board: day-1 leader +8.5%, 25th
 // +0.39%, and this desk missed day 1 flat): gross raised to 7x, and each leg is
@@ -21,12 +23,17 @@
 // the 16:55-17:15 New York rollover pause. Volume-cap partial fills are topped
 // up over repeated cycles a minute apart instead of hammering one minute's cap.
 
+import { readFileSync, writeFileSync } from 'node:fs';
+
 const BASE = (process.env.PREDICTED_API_URL || 'https://api.predicted.gg').replace(/\/+$/, '');
 const KEY = process.env.CT_API_KEY;
 const COMMIT8 = (process.env.RACE_COMMIT8 || '').toLowerCase();
 const GROSS = Number(process.env.GROSS_LEVERAGE || '7');
-const DAY_STOP = Number(process.env.DAY_STOP_PCT || '4');
-const DAY_TARGET = Number(process.env.DAY_TARGET_PCT || '3');
+const DAY_STOP = Number(process.env.DAY_STOP_PCT || '3');
+const DAY_TARGET = Number(process.env.DAY_TARGET_PCT || '12');
+const TRAIL_ARM = Number(process.env.TRAIL_ARM_PCT || '8');
+const TRAIL_LOCK = Number(process.env.TRAIL_LOCK_PCT || '4');
+const CHUNK_PCT = Number(process.env.CHUNK_PCT || '5');
 
 // symbol -> signed weight of gross (negative = short the pair)
 const BASKET = {
@@ -150,8 +157,15 @@ async function main() {
     // Day brakes vs anchor equity passed as DAY_ANCHOR_EQUITY (set at day open).
     const anchor = Number(process.env.DAY_ANCHOR_EQUITY || '100000');
     const dayPct = ((equity - anchor) / anchor) * 100;
-    console.log(`day anchor=${anchor} dayPct=${dayPct.toFixed(3)}% stop=-${DAY_STOP}% target=+${DAY_TARGET}%`);
-    if (dayPct <= -DAY_STOP || dayPct >= DAY_TARGET) {
+    // Trailing lock state: day peak % vs this anchor, persisted across runs.
+    let peakPct = dayPct;
+    try {
+      const st = JSON.parse(readFileSync('.bot-peak.json', 'utf8'));
+      if (st.anchor === anchor) peakPct = Math.max(st.peakPct ?? dayPct, dayPct);
+    } catch { /* first check of the day */ }
+    try { writeFileSync('.bot-peak.json', JSON.stringify({ anchor, peakPct })); } catch { /* read-only cwd */ }
+    console.log(`day anchor=${anchor} dayPct=${dayPct.toFixed(3)}% peak=${peakPct.toFixed(3)}% stop=-${DAY_STOP}% target=+${DAY_TARGET}% trailArm=+${TRAIL_ARM}% trailLock=+${TRAIL_LOCK}%`);
+    if (dayPct <= -DAY_STOP || dayPct >= DAY_TARGET || (peakPct >= TRAIL_ARM && dayPct <= TRAIL_LOCK)) {
       console.log('brake hit: flattening to lock the split');
       await flattenAll(positions, prices);
     }
@@ -169,9 +183,10 @@ async function main() {
       const cur = positions.get(symbol);
       const curUsd = cur ? Number(cur.qty) * unitUsd(symbol, px.mid) : 0;
       let delta = targetUsd - curUsd;
-      // chunk into <=20% equity orders (venue cap 25%, volume cap may partial-fill)
+      // chunk into <=5% equity orders (venue cap 25%; small slices stay under
+        // the per-minute volume cap and top up cleanly over repeated cycles)
       while (Math.abs(delta) > equity * 0.02) {
-        const chunk = Math.sign(delta) * Math.min(Math.abs(delta), equity * 0.20);
+        const chunk = Math.sign(delta) * Math.min(Math.abs(delta), equity * CHUNK_PCT / 100);
         let o;
         try {
           o = await place(symbol, chunk > 0 ? 'buy' : 'sell', Math.abs(chunk), px.mid);

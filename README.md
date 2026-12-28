@@ -20,9 +20,12 @@ leg scaled by how stretched price is from its session open (full size into a
 rally, quarter size when price already moved our way). Orders are chunked
 under the venue's 25%-of-equity cap and topped up over repeated cycles when
 the near-touch volume cap partial-fills. Hard day brakes flatten everything
-at -4% or +3% versus the day anchor to lock the split, and no orders are sent
-in the 16:55-17:15 New York rollover pause. `GROSS_LEVERAGE`, `DAY_STOP_PCT`
-and `DAY_TARGET_PCT` are configurable.
+at -3% or +12% versus the day anchor (4:1 reward/risk; small gains are left
+to grow), with a trailing lock once the day peak reaches +8% (flatten if it
+falls back to +4%), and no orders are sent
+in the 16:55-17:15 New York rollover pause. `GROSS_LEVERAGE`, `DAY_STOP_PCT`, `DAY_TARGET_PCT`,
+`TRAIL_ARM_PCT`, `TRAIL_LOCK_PCT` and `CHUNK_PCT` (default 5% of equity per
+order) are configurable.
 
 `PREDICTED.json` binds the entry to the predicted.gg agent by signed receipt.
 The sandbox entrypoint `main.ts` copies it to `/output` and does nothing else;
