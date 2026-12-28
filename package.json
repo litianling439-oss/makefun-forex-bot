@@ -1,0 +1,7 @@
+{
+  "name": "makefun-forex-bot",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "bind": "node node/bind.mjs", "bot": "node node/bot.mjs" }
+}
